@@ -3,9 +3,12 @@ package dev.randomchat.platform.auth.service;
 import dev.randomchat.platform.auth.dto.AuthResponse;
 import dev.randomchat.platform.auth.dto.LoginRequest;
 import dev.randomchat.platform.auth.dto.RegisterRequest;
+import dev.randomchat.platform.auth.security.JwtAuthenticationFilter;
+import dev.randomchat.platform.auth.security.JwtService;
 import dev.randomchat.platform.common.exception.AuthenticationFailedException;
 import dev.randomchat.platform.common.exception.DuplicateResourceException;
 import dev.randomchat.platform.common.exception.ResourceNotFoundException;
+import dev.randomchat.platform.user.entity.AccountStatus;
 import dev.randomchat.platform.user.entity.UserEntity;
 import dev.randomchat.platform.user.entity.UserProfileEntity;
 import dev.randomchat.platform.user.repository.UserProfileRepository;
@@ -44,17 +47,20 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
     private final SecurityContextRepository securityContextRepository;
+    private final JwtService jwtService;
 
     public AuthService(UserRepository userRepository,
                        UserProfileRepository profileRepository,
                        PasswordEncoder passwordEncoder,
                        AuthenticationManager authenticationManager,
-                       SecurityContextRepository securityContextRepository) {
+                       SecurityContextRepository securityContextRepository,
+                       JwtService jwtService) {
         this.userRepository = userRepository;
         this.profileRepository = profileRepository;
         this.passwordEncoder = passwordEncoder;
         this.authenticationManager = authenticationManager;
         this.securityContextRepository = securityContextRepository;
+        this.jwtService = jwtService;
     }
 
     /**
@@ -116,14 +122,6 @@ public class AuthService {
                 new UsernamePasswordAuthenticationToken(normalizedEmail, request.password())
         );
 
-        SecurityContext context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(authentication);
-        SecurityContextHolder.setContext(context);
-
-        if (httpRequest != null && httpResponse != null) {
-            securityContextRepository.saveContext(context, httpRequest, httpResponse);
-        }
-
         // The principal name is the user ID (set by CustomUserDetailsService)
         UUID userId = UUID.fromString(authentication.getName());
 
@@ -133,8 +131,20 @@ public class AuthService {
         user.setLastLoginAt(Instant.now());
         userRepository.save(user);
 
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(authentication);
+        SecurityContextHolder.setContext(context);
+
+        if (httpRequest != null && httpResponse != null) {
+            httpRequest.getSession(true).setAttribute(
+                    JwtAuthenticationFilter.SESSION_TOKEN_VERSION_ATTR, user.getTokenVersion());
+            securityContextRepository.saveContext(context, httpRequest, httpResponse);
+        }
+
         UserProfileEntity profile = profileRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Profile", userId.toString()));
+
+        String accessToken = jwtService.generateAccessToken(user);
 
         log.info("User logged in: userId={}", userId);
 
@@ -143,8 +153,52 @@ public class AuthService {
                 user.getEmail(),
                 profile.getUsername(),
                 profile.getDisplayName(),
-                user.getCreatedAt()
+                user.getCreatedAt(),
+                accessToken
         );
+    }
+
+    /**
+     * Soft-deletes the authenticated user's account in a single database transaction:
+     * <ul>
+     *   <li>Verifies current password confirmation</li>
+     *   <li>Marks account as {@link AccountStatus#DELETED} and sets {@code deletedAt}</li>
+     *   <li>Increments {@code tokenVersion} to immediately invalidate all issued JWTs and sessions</li>
+     *   <li>Sanitizes public profile fields</li>
+     * </ul>
+     *
+     * @return the deleted user's UUID for downstream WebSocket &amp; session cleanup
+     */
+    @Transactional
+    public UUID softDeleteCurrentUser(String rawPassword) {
+        UUID userId = getAuthenticatedUserId();
+
+        UserEntity user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User", userId.toString()));
+
+        if (user.getStatus() != AccountStatus.ACTIVE || user.getDeletedAt() != null) {
+            throw new AuthenticationFailedException("Account is not active");
+        }
+
+        if (rawPassword == null || !passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
+            throw new AuthenticationFailedException("Invalid password");
+        }
+
+        user.setStatus(AccountStatus.DELETED);
+        user.setDeletedAt(Instant.now());
+        user.incrementTokenVersion();
+        userRepository.save(user);
+
+        profileRepository.findByUserId(userId).ifPresent(profile -> {
+            profile.setDisplayName("Deleted User");
+            profile.setBio(null);
+            profile.setAvatarUrl(null);
+            profile.setInterests(null);
+            profileRepository.save(profile);
+        });
+
+        log.info("Soft-deleted user account: userId={}, newTokenVersion={}", userId, user.getTokenVersion());
+        return userId;
     }
 
     /**
@@ -156,6 +210,9 @@ public class AuthService {
 
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User", userId.toString()));
+        if (user.getStatus() != AccountStatus.ACTIVE || user.getDeletedAt() != null) {
+            throw new AuthenticationFailedException("Account is not active");
+        }
         UserProfileEntity profile = profileRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("Profile", userId.toString()));
 

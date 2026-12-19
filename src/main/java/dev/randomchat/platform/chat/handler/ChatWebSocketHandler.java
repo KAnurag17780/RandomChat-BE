@@ -10,8 +10,10 @@ import dev.randomchat.platform.chat.session.ChatSession;
 import dev.randomchat.platform.chat.session.SessionRegistry;
 import dev.randomchat.platform.conversation.entity.MessageEntity;
 import dev.randomchat.platform.conversation.service.ConversationService;
+import dev.randomchat.platform.user.entity.AccountStatus;
 import dev.randomchat.platform.user.entity.UserProfileEntity;
 import dev.randomchat.platform.user.repository.UserProfileRepository;
+import dev.randomchat.platform.user.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -59,6 +61,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private final MatchmakingEngine matchmakingEngine;
     private final ConversationService conversationService;
     private final UserProfileRepository profileRepository;
+    private final UserRepository userRepository;
     private final WebSocketSender sender;
     private final ObjectMapper objectMapper;
 
@@ -66,12 +69,14 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             MatchmakingEngine matchmakingEngine,
             ConversationService conversationService,
             UserProfileRepository profileRepository,
+            UserRepository userRepository,
             WebSocketSender sender,
             ObjectMapper objectMapper) {
         this.sessionRegistry = sessionRegistry;
         this.matchmakingEngine = matchmakingEngine;
         this.conversationService = conversationService;
         this.profileRepository = profileRepository;
+        this.userRepository = userRepository;
         this.sender = sender;
         this.objectMapper = objectMapper;
     }
@@ -94,6 +99,15 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             userId = UUID.fromString(principal.getName());
         } catch (IllegalArgumentException e) {
             log.warn("Invalid principal format: {}", principal.getName());
+            silentClose(rawSession, CloseStatus.POLICY_VIOLATION);
+            return;
+        }
+
+        boolean isActive = userRepository.findById(userId)
+                .map(u -> u.getStatus() == AccountStatus.ACTIVE && u.getDeletedAt() == null)
+                .orElse(false);
+        if (!isActive) {
+            log.warn("Rejected WebSocket connection for inactive/deleted user: userId={}", userId);
             silentClose(rawSession, CloseStatus.POLICY_VIOLATION);
             return;
         }

@@ -7,12 +7,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -132,5 +137,66 @@ class AuthIntegrationTest extends AbstractIntegrationTest {
                 Map.of("email", "not-an-email", "password", "Pass123!", "username", "testuser"),
                 Map.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void softDeleteAccount_invalidatesJwtAndSessionImmediately() {
+        // 1. Register and login
+        restTemplate.postForEntity("/api/auth/register",
+                Map.of("email", "frank@example.com", "password", "FrankPass123!", "username", "frank"),
+                Map.class);
+
+        ResponseEntity<Map> loginResponse = restTemplate.postForEntity("/api/auth/login",
+                Map.of("email", "frank@example.com", "password", "FrankPass123!"),
+                Map.class);
+        assertThat(loginResponse.getStatusCode()).isEqualTo(HttpStatus.OK);
+        String accessToken = (String) loginResponse.getBody().get("accessToken");
+        assertThat(accessToken).isNotBlank();
+        List<String> cookies = loginResponse.getHeaders().get(HttpHeaders.SET_COOKIE);
+        assertThat(cookies).isNotEmpty();
+
+        // 2. Verify /api/auth/me works with Bearer JWT
+        HttpHeaders bearerHeaders = new HttpHeaders();
+        bearerHeaders.setBearerAuth(accessToken);
+        ResponseEntity<Map> meBefore = restTemplate.exchange(
+                "/api/auth/me", HttpMethod.GET, new HttpEntity<>(bearerHeaders), Map.class);
+        assertThat(meBefore.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // 3. Wrong password on DELETE /api/auth/me returns 401
+        HttpHeaders deleteHeaders = new HttpHeaders();
+        deleteHeaders.setBearerAuth(accessToken);
+        deleteHeaders.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<Map> badDelete = restTemplate.exchange(
+                "/api/auth/me",
+                HttpMethod.DELETE,
+                new HttpEntity<>(Map.of("password", "WrongPass!"), deleteHeaders),
+                Map.class);
+        assertThat(badDelete.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        // 4. Correct password soft-deletes account
+        ResponseEntity<Map> deleteResp = restTemplate.exchange(
+                "/api/auth/me",
+                HttpMethod.DELETE,
+                new HttpEntity<>(Map.of("password", "FrankPass123!"), deleteHeaders),
+                Map.class);
+        assertThat(deleteResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // 5. Previously issued JWT is IMMEDIATELY rejected (tokenVersion incremented & DELETED status)
+        ResponseEntity<Map> meAfterJwt = restTemplate.exchange(
+                "/api/auth/me", HttpMethod.GET, new HttpEntity<>(bearerHeaders), Map.class);
+        assertThat(meAfterJwt.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        // 6. Previously issued RCPSESSION cookie is ALSO rejected
+        HttpHeaders cookieHeaders = new HttpHeaders();
+        cookieHeaders.put(HttpHeaders.COOKIE, cookies);
+        ResponseEntity<Map> meAfterCookie = restTemplate.exchange(
+                "/api/auth/me", HttpMethod.GET, new HttpEntity<>(cookieHeaders), Map.class);
+        assertThat(meAfterCookie.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+
+        // 7. Logging in again with deleted account fails
+        ResponseEntity<Map> loginAfterDelete = restTemplate.postForEntity("/api/auth/login",
+                Map.of("email", "frank@example.com", "password", "FrankPass123!"),
+                Map.class);
+        assertThat(loginAfterDelete.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
     }
 }

@@ -60,6 +60,10 @@ app:
   heartbeat:
     interval-seconds: ${WS_HEARTBEAT_INTERVAL_SECONDS:30}
     timeout-seconds: ${WS_HEARTBEAT_TIMEOUT_SECONDS:90}
+  jwt:
+    # Override JWT_SECRET in production with a strong 256-bit+ secret
+    secret: ${JWT_SECRET:dev-only-random-chat-jwt-secret-key-at-least-32-bytes-long!}
+    expiration-ms: ${JWT_EXPIRATION_MS:900000}
 
 # --- Actuator ---
 management:

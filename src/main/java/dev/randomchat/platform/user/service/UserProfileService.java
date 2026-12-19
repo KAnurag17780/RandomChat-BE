@@ -5,8 +5,10 @@ import dev.randomchat.platform.auth.service.AuthService;
 import dev.randomchat.platform.common.exception.ResourceNotFoundException;
 import dev.randomchat.platform.user.dto.UpdateProfileRequest;
 import dev.randomchat.platform.user.dto.UserProfileDTO;
+import dev.randomchat.platform.user.entity.AccountStatus;
 import dev.randomchat.platform.user.entity.UserProfileEntity;
 import dev.randomchat.platform.user.repository.UserProfileRepository;
+import dev.randomchat.platform.user.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,13 +26,16 @@ import java.util.UUID;
 public class UserProfileService {
 
     private final UserProfileRepository profileRepository;
+    private final UserRepository userRepository;
     private final AuthService authService;
     private final ObjectMapper objectMapper;
 
-    public UserProfileService(UserProfileRepository profileRepository, 
+    public UserProfileService(UserProfileRepository profileRepository,
+                              UserRepository userRepository,
                               AuthService authService,
                               ObjectMapper objectMapper) {
         this.profileRepository = profileRepository;
+        this.userRepository = userRepository;
         this.authService = authService;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
@@ -105,6 +110,13 @@ public class UserProfileService {
     public UserProfileDTO getPublicProfile(String username) {
         UserProfileEntity profile = profileRepository.findByUsername(username)
                 .orElseThrow(() -> new ResourceNotFoundException("Profile", username));
+
+        boolean isActive = userRepository.findById(profile.getUserId())
+                .map(user -> user.getStatus() == AccountStatus.ACTIVE && user.getDeletedAt() == null)
+                .orElse(false);
+        if (!isActive) {
+            throw new ResourceNotFoundException("Profile", username);
+        }
         // Return a minimal public view — no internal IDs exposed
         return new UserProfileDTO(
                 null,          // profileId hidden from strangers

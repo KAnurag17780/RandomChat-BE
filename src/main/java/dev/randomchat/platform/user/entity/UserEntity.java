@@ -44,6 +44,12 @@ public class UserEntity {
     @Column(name = "last_login_at")
     private Instant lastLoginAt;
 
+    @Column(name = "token_version", nullable = false)
+    private long tokenVersion = 0L;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
     protected UserEntity() {
         // JPA requires a no-arg constructor
     }
@@ -115,5 +121,29 @@ public class UserEntity {
 
     public void setLastLoginAt(Instant lastLoginAt) {
         this.lastLoginAt = lastLoginAt;
+    }
+
+    public long getTokenVersion() {
+        return tokenVersion;
+    }
+
+    public void setTokenVersion(long tokenVersion) {
+        this.tokenVersion = tokenVersion;
+    }
+
+    /**
+     * Atomically increments the token version on the entity instance,
+     * immediately invalidating all previously issued JWTs and sessions.
+     */
+    public void incrementTokenVersion() {
+        this.tokenVersion++;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(Instant deletedAt) {
+        this.deletedAt = deletedAt;
     }
 }

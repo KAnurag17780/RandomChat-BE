@@ -1,8 +1,10 @@
 package dev.randomchat.platform.auth.controller;
 
 import dev.randomchat.platform.auth.dto.AuthResponse;
+import dev.randomchat.platform.auth.dto.DeleteAccountRequest;
 import dev.randomchat.platform.auth.dto.LoginRequest;
 import dev.randomchat.platform.auth.dto.RegisterRequest;
+import dev.randomchat.platform.auth.service.AccountDeletionService;
 import dev.randomchat.platform.auth.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -14,6 +16,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -36,9 +39,11 @@ import java.util.Map;
 public class AuthController {
 
     private final AuthService authService;
+    private final AccountDeletionService accountDeletionService;
 
-    public AuthController(AuthService authService) {
+    public AuthController(AuthService authService, AccountDeletionService accountDeletionService) {
         this.authService = authService;
+        this.accountDeletionService = accountDeletionService;
     }
 
     @Operation(summary = "Register a new account")
@@ -73,5 +78,15 @@ public class AuthController {
     public ResponseEntity<AuthResponse> me() {
         AuthResponse response = authService.getCurrentUser();
         return ResponseEntity.ok(response);
+    }
+
+    @Operation(summary = "Soft-delete currently authenticated user account with password confirmation")
+    @DeleteMapping("/me")
+    public ResponseEntity<Map<String, String>> deleteMe(
+            @Valid @RequestBody DeleteAccountRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
+        accountDeletionService.deleteCurrentAccount(request.password(), httpRequest, httpResponse);
+        return ResponseEntity.ok(Map.of("message", "Account deleted successfully"));
     }
 }
