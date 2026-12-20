@@ -1,7 +1,21 @@
 # Random Chat Platform
 
-A pseudonymous, account-based 1-to-1 random text chat backend in the spirit of Omegle —
-built with **Java 21**, **Spring Boot 3.3**, **PostgreSQL**, **Raw WebSockets**, and **Flyway**.
+A pseudonymous, account-based 1-to-1 random text chat platform in the spirit of Omegle —
+built with **Java 21**, **Spring Boot 3.3**, **PostgreSQL**, **Raw WebSockets**, and **Flyway**, deployed with **Docker Compose + Caddy HTTPS** on **Microsoft Azure**.
+
+---
+
+## Live Demo
+
+- **Live App:** https://20.244.24.189.sslip.io
+
+### How to Test the Live Demo (1-to-1 Matchmaking)
+Because authentication uses an `HttpOnly` session cookie (`RCPSESSION`), all standard tabs in the same browser share one session. To test matching between two users:
+
+1. **User 1 (Normal Browser Window):** Open https://20.244.24.189.sslip.io $\to$ click **Sign Up** and create a test account (or log in). Optionally open your profile drawer to add a **bio** and **interests**.
+2. **User 2 (Incognito / Private Window, or a second browser):** Open https://20.244.24.189.sslip.io $\to$ **Sign Up** with a different email/username.
+3. Click **Find a Stranger** in both windows to pair instantly over `wss://`.
+4. Test **real-time messaging**, **typing indicators**, **partner bio & interest tags**, **Skip (Next)**, **Leave**, **Conversation History**, **Block / Report**, and **Soft Delete Account** (`DELETE /api/auth/me`).
 
 ---
 
